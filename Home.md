@@ -174,5 +174,46 @@ insert 20462, delete mark 20158, delete 4215
 discarded operations:
 insert 0, delete mark 0, delete 0
 insert表示Insert Buffer；delete mark表示delete buffer；delete表示purge buffer；discarded operation表示当change buffer发生merge时，表已经删除，无需合并记录到辅助索引中。
+insert buffer结构为b+树。
+
+merge insert buffer
+可能发生在以下几种情况下：
+1、辅助索引被读取到缓冲池中
+2、insert buffer bitmap页追踪到该辅助索引页已经无可用空间时
+3、Master Thread
+
+double write两次写
+解决部分写失效（partial page write）问题
+当写入失效时，先通过页的副本来还原该页，再进行重做。
+doublewrite buffer大小为2MB，128个页，2个区。
+对脏页进行刷新时，不直接写磁盘，而是会通过memcpy函数将脏页先复制到内存中的doublewrite buffer，之后通过doublewrite buffer再分两次，每次1M顺序写入共享表空间的物理磁盘上，并马上调用fsync函数，同步磁盘，避免缓冲写带来的问题。顺序写，开销不大。
+show global status like 'innodb_dblwr%'\G
+innodb_dblwr_pages_written:doublewrite一共写入页数，innodb_dblwr_writes实际写入次数次数。
+若innodb_dblwr_pages_written:innodb_dblwr_writes远小于64:1,说明写入压力不高。
+skip_innodb_doublewrite可以禁用doublewrite功能。有些文件系统提供了部分写失效的防范机制，如ZFS文件系统。
+
+自适应hash索引
+innodb存储引擎会自动根据访问的频率和模式来自动地为某些热点页建立哈希索引。
+对页构造AHI的条件：
+以一种模式访问100次（模式指查询的条件）
+页通过该访问模式访问N次，其中N=页中的记录*1/16
+哈希索引只能用来搜索等值条件的查询
+官方文档显示，启用AHI后，读取和写入速度提高2倍，辅助索引的连接操作性能提高5倍。
+show engine innodb status可以看到AHI的使用情况：
+hash searches/s   non-hash searches/s
+innodb_adaptive_hash_index来考虑是否禁用或启动该特性，默认启用
+
+异步IO
+从1.1.x开始提供了内核级别的AIO支持，称为Native AIO。编译或者运行该版本mysql时，需要libaio库的支持。windows和linux都支持Native AIO。
+innodb_use_native_aio参数控制是否启用Native AIO，linux默认ON。
+innodb中，read ahead方式的读取,脏页的刷新全部由AIO完成。   
+
+刷新邻接页
+刷新脏页时，检测该页所在extent的所有页，如果是脏页，一起进行刷新。
+考虑两个问题：
+是不是可能将不怎么脏的页进行刷新，而该页之后又会很快变成脏页？
+固态硬盘有较高的IOPS，是否还需要该特性？
+innodb存储引擎从1.2.x版本开始提供参数innodb_flush_neighbors来控制是否启用该特性。
+对于传统机械硬盘建议启用该特性，对于固态硬盘有着超高IOPS性能的磁盘，建议关闭，设置该值为0。
 
 
