@@ -99,15 +99,80 @@ async/sync flush checkpoint：重做日志不可用的情况，需要强制将�
 dirty page too much checkpoint：脏块太多，innodb引擎强制进行刷新，innodb_max_dirty_page_pct，默认值75，表示脏块占据缓冲池75%触发
 
 
-master thread工作方式
+1.0.x之前的master thread工作方式
 每秒一次：
 日志缓冲刷新，即使事务没有提交（总是）
-合并插入（可能）
-至多刷新100个脏页到磁盘（可能）（dirty page too much checkpoint）
+合并插入（可能）（需要前一秒IO次数小于5次才触发）
+至多刷新100个脏页到磁盘（可能）（根据参数innodb_max_dirty_page_pct默认90决定是否触发）
 如果当前没有用户活动，则切换到backgroud loop(可能)
 
+
 每10秒一次：
+刷新100个脏页到磁盘（可能的情况下）（需要前10秒IO次数小于200次）
+合并至多5个插入缓冲（总是）
+将日志缓冲刷新到磁盘（总是）
+删除无用的Undo页（总是）
+刷新100个或者10个脏页到磁盘（总是）（脏页比例大于70%刷新100个，小于70%刷新10个）
+
+background loop
+删除无用的Undo页（总是）
+合并20个插入缓冲（总是）
+跳回到主循环（如果不空闲，总是）
+不断刷新100个页直到符合条件（可能，跳转到flush loop中）（条件：buf_get_modified_ratio_pct>innodb_max_diry_pages_pct）
 
 
+1.0.x之后1.2.x之前的master thread工作方式
+变动如下：
+引入innodb_io_capacity的百分比来控制：
+在合并插入缓冲时，合并插入缓冲的数量为innodb_io_capacity值得5%
+在从缓冲区刷新脏页时，刷新脏页的数量为innodb_io_capacity
+
+innodb_max_dirty_pages_pct默认参数调整为75
+
+引入innodb_adaptive_flushing（自适应刷新）
+
+引入innodb_purge_batch_size,默认为20，控制每次回收undo页的数量，可以对其动态修改。
+
+1.2.x之后的master thread工作方式
+if Innodb is idle
+ srv_master_do_idle_tasks();
+else
+ srv_master_do_active_tasks();
+srv_master_do_idle_tasks:之前版本10秒操作，srv_master_do_active_tasks之前版本1秒操作
+
+Innodb关键特性
+Innodb存储引擎的关键特性包括：
+插入缓冲
+两次写
+自适应哈希索引
+异步IO
+刷新邻接页
+
+insert buffer插入缓冲：
+insert buffer和数据页一样，也是物理页的一个组成部分，物理块在system表空间中
+解决非聚集索引插入的离散问题，提高插入和更新性能
+插入或者更新非聚集索引时，先判断该页是否在缓冲池中，若在直接插入，若不在，放入insert buffer对象中，然后再以一定的频率和情况进行insert buffer和辅助索引叶子节点的merge（合并）操作。
+insert buffer触发的两个条件：
+索引时辅助索引
+索引不是唯一的（避免唯一校验引起的随机读）
+默认最大会占用1/2的buffer pool空间
+percona发布patch修正insert buffer占用过多内存。引入ibuf_poll_size_per_max_size参数，如值为3，则最大只能使用1/3的缓冲池内存。
+
+change buffer：
+1.0.x版本开始引入change buffer,可视为insert buffer的升级。这个版本开始，insert，delete，update都进行缓冲，他们分别是：insert buffer，delete buffer，purge buffer
+update可分为两个两个过程：
+1、将记录标记为删除（delete buffer）
+2、真正将记录删除（purge buffer）
+innodb存储引擎提供参数innodb_change_buffering参数开启各种buffer的选项：
+inserts、deletes、purges、changes、all、none。
+insrets、deletes、purges就是前面讨论过的三种buffer。change表示启用inserts和deletes，all表示启用所有，none表示都不启用。默认参数为all。
+1.2.x版本开始，可以通过参数innodb_change_buffer_max_size来控制change buffer最大使用内存的数量，默认值为25，表示多使用1/4的缓冲池内存空间，最大值为50。
+show engine innodb status\G
+。。。。。。。
+merged operation:
+insert 20462, delete mark 20158, delete 4215
+discarded operations:
+insert 0, delete mark 0, delete 0
+insert表示Insert Buffer；delete mark表示delete buffer；delete表示purge buffer；discarded operation表示当change buffer发生merge时，表已经删除，无需合并记录到辅助索引中。
 
 
