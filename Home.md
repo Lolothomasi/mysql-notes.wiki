@@ -216,4 +216,22 @@ innodb中，read ahead方式的读取,脏页的刷新全部由AIO完成。
 innodb存储引擎从1.2.x版本开始提供参数innodb_flush_neighbors来控制是否启用该特性。
 对于传统机械硬盘建议启用该特性，对于固态硬盘有着超高IOPS性能的磁盘，建议关闭，设置该值为0。
 
+启动、关闭与恢复
+innodb_fast_shutdown影响着表的存储引擎为innodb的行为。可取值为0、1、2，默认值为1。
+0表示数据库关闭时，innodb需要完成所有的full purge和merge insert buffer，并且将所有的脏页刷新回磁盘。这需要一些时间，有时甚至要几个小时来完成。如果在innodb升级时，必须将这个参数调为0，然后再关闭数据库。
+1是默认值，表示不需要完成full purge和merge insert buffer操作，但是在缓冲池中的一些脏页还是会刷新到磁盘。
+2表示不完成full purge和merge insert buffer操作，也不将缓冲池中的脏页刷新到磁盘，而是将日志都写入文件。这样不会有任何事物的丢失，但是下次Mysql数据库启动，会进行恢复操作。
 
+参数innodb_force_recovery影响了整个Innodb存储引擎恢复的状况。该参数值得默认为0。
+可以设置为以下参数
+0:当发生需要恢复时，进行所有的恢复操作，当不能进行恢复时，如数据页发生了corruption,数据库可能发生宕机，并把错误写入错误日志中去。
+1:忽略检查到的corrupt页
+2:阻止master thread线程的运行，如master thread线程需要进行full purge操作，而这会导致crash
+3:不进行事务的回滚操作
+4:不进行插入缓冲的合并操作
+5:不查看撤销日志，innodb存储引擎会将未提交的事务视为已提交
+6:不进行前滚得操作
+
+在设置了参数innodb_force_recovery大于0后，用户可以对表进行select、create和drop操作，但insert、update和delete这类DML操作是不允许的。
+
+第3章 文件
